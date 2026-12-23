@@ -201,7 +201,7 @@ jobs:
 
               private boolean orden(String dicho) {
                   String t = limpio(dicho).replaceAll("^(oye )?(jarvis,? )?", "");
-                  Matcher m = Pattern.compile("^(?:abre|abreme|abrir) (?:la app |la aplicacion )?(.+)$").matcher(t);
+                  Matcher m = Pattern.compile("^(?:hola |oye )?(?:jarvis,? )?(?:(?:me )?(?:puedes|podrias) )?(?:abre|abreme|abrir|abrirme) (?:la app |la aplicacion )?(?:de )?(.+)$").matcher(t);
                   if (m.find()) { abrir(m.group(1)); return true; }
                   m = Pattern.compile("^(?:llama|llamar|llamame) (?:a )?(?:mi )?(.+)$").matcher(t);
                   if (m.find()) { llamar(m.group(1)); return true; }
