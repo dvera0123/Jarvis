@@ -42,8 +42,8 @@ jobs:
                   applicationId 'com.mio.jarvis'
                   minSdk 30
                   targetSdk 35
-                  versionCode 4
-                  versionName '4.0'
+                  versionCode 7
+                  versionName '7.0'
               }
           }
           dependencies {
@@ -126,24 +126,35 @@ jobs:
                       d.edit().putInt("tam", t).apply();
                       Toast.makeText(this, "Tamano: " + t, Toast.LENGTH_SHORT).show();
                   });
-                  boton("Elegir imagen de burbuja", () -> startActivityForResult(
-                          new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"), 7));
-                  boton("Quitar imagen", () -> new java.io.File(getFilesDir(), "burbuja").delete());
+                  String[] estados = {"burbuja", "escucha", "piensa", "habla"};
+                  String[] nombres = {"GIF normal", "GIF escuchando", "GIF pensando", "GIF hablando"};
+                  for (int k = 0; k < 4; k++) {
+                      int n = k;
+                      boton(nombres[k], () -> elegir("image/*", n));
+                  }
+                  boton("Quitar GIFs", () -> {
+                      for (String e : estados) new java.io.File(getFilesDir(), e).delete();
+                  });
                   boton("Borrar memoria", () -> getSharedPreferences("jarvis", MODE_PRIVATE)
                           .edit().remove("memoria").apply());
                   boton("Apagar Jarvis", () -> stopService(new Intent(this, Jarvis.class)));
                   setContentView(caja);
               }
 
+              private void elegir(String tipo, int n) {
+                  startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(tipo), n);
+              }
+
               @Override
-              protected void onActivityResult(int pedido, int resultado, Intent data) {
-                  if (pedido != 7 || resultado != RESULT_OK || data == null) return;
+              protected void onActivityResult(int n, int resultado, Intent data) {
+                  if (resultado != RESULT_OK || data == null || n > 3) return;
+                  String archivo = new String[]{"burbuja", "escucha", "piensa", "habla"}[n];
                   try (java.io.InputStream in = getContentResolver().openInputStream(data.getData());
-                       java.io.OutputStream out = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "burbuja"))) {
+                       java.io.OutputStream out = new java.io.FileOutputStream(new java.io.File(getFilesDir(), archivo))) {
                       android.os.FileUtils.copy(in, out);
-                      Toast.makeText(this, "Imagen guardada", Toast.LENGTH_SHORT).show();
+                      Toast.makeText(this, "Guardado", Toast.LENGTH_SHORT).show();
                   } catch (Exception e) {
-                      Toast.makeText(this, "No pude usar esa imagen", Toast.LENGTH_SHORT).show();
+                      Toast.makeText(this, "No pude usar ese archivo", Toast.LENGTH_SHORT).show();
                   }
               }
 
@@ -283,8 +294,8 @@ jobs:
                       activo = true;
                       if (musica != null) musica.setVolume(0.1f, 0.1f);
                       apagarGuardia();
-                      mostrar("J");
-                      decir("Si, dime", "oir");
+                      mostrar("burbuja");
+                      saludar();
                   }
               }
               @Override public void onPartialResult(String r) { }
@@ -292,35 +303,17 @@ jobs:
               @Override public void onError(Exception e) { apagarGuardia(); }
               @Override public void onTimeout() { }
 
-              private void mostrar(String t) {
-                  boolean conImagen = false;
-                  int tam = datos.getInt("tam", 160);
+              private void mostrar(String estado) {
                   if (burbuja == null) {
+                      int tam = datos.getInt("tam", 160);
                       burbuja = new TextView(this);
                       burbuja.setTextColor(Color.WHITE);
                       burbuja.setTextSize(20);
                       burbuja.setGravity(Gravity.CENTER);
-                      GradientDrawable fondo = new GradientDrawable();
-                      fondo.setShape(GradientDrawable.OVAL);
-                      fondo.setColor(Color.rgb(0, 110, 200));
-                      burbuja.setBackground(fondo);
-                      File foto = new File(getFilesDir(), "burbuja");
-                      if (foto.exists()) {
-                          BitmapFactory.Options o = new BitmapFactory.Options();
-                          o.inJustDecodeBounds = true;
-                          BitmapFactory.decodeFile(foto.getPath(), o);
-                          o.inSampleSize = Math.max(1, Math.min(o.outWidth, o.outHeight) / tam);
-                          o.inJustDecodeBounds = false;
-                          Bitmap bm = BitmapFactory.decodeFile(foto.getPath(), o);
-                          if (bm != null) {
-                              burbuja.setBackground(new BitmapDrawable(getResources(),
-                                      ThumbnailUtils.extractThumbnail(bm, tam, tam)));
-                              burbuja.setOutlineProvider(new ViewOutlineProvider() {
-                                  public void getOutline(View v, Outline out) { out.setOval(0, 0, v.getWidth(), v.getHeight()); }
-                              });
-                              burbuja.setClipToOutline(true);
-                          }
-                      }
+                      burbuja.setOutlineProvider(new ViewOutlineProvider() {
+                          public void getOutline(View v, Outline out) { out.setOval(0, 0, v.getWidth(), v.getHeight()); }
+                      });
+                      burbuja.setClipToOutline(true);
                       burbuja.setOnClickListener(v -> escuchar());
                       burbuja.setOnLongClickListener(v -> { voz.stop(); dormir(); return true; });
                       WindowManager.LayoutParams p = new WindowManager.LayoutParams(tam, tam,
@@ -329,8 +322,23 @@ jobs:
                       p.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
                       getSystemService(WindowManager.class).addView(burbuja, p);
                   }
-                  conImagen = burbuja.getClipToOutline();
-                  burbuja.setText(conImagen && t.equals("J") ? "" : t);
+                  File gif = new File(getFilesDir(), estado);
+                  if (!gif.exists()) gif = new File(getFilesDir(), "burbuja");
+                  try {
+                      if (gif.exists()) {
+                          int tam = datos.getInt("tam", 160);
+                          Drawable d = ImageDecoder.decodeDrawable(ImageDecoder.createSource(gif),
+                                  (dec, info, src) -> dec.setTargetSize(tam, tam));
+                          burbuja.setBackground(d);
+                          if (d instanceof AnimatedImageDrawable) ((AnimatedImageDrawable) d).start();
+                          burbuja.setText("");
+                          return;
+                      }
+                  } catch (IOException e) { aviso("No pude abrir el GIF"); }
+                  GradientDrawable fondo = new GradientDrawable();
+                  fondo.setColor(Color.rgb(0, 110, 200));
+                  burbuja.setBackground(fondo);
+                  burbuja.setText(estado.equals("escucha") ? "\uD83C\uDFA4" : estado.equals("piensa") ? "..." : "J");
               }
 
               private void quitarBurbuja() {
@@ -344,7 +352,7 @@ jobs:
                   if (oido != null) oido.destroy();
                   oido = SpeechRecognizer.createSpeechRecognizer(this);
                   oido.setRecognitionListener(new android.speech.RecognitionListener() {
-                      public void onReadyForSpeech(Bundle b) { mostrar("\uD83C\uDFA4"); }
+                      public void onReadyForSpeech(Bundle b) { mostrar("escucha"); }
                       public void onBeginningOfSpeech() { }
                       public void onRmsChanged(float v) { }
                       public void onBufferReceived(byte[] b) { }
@@ -356,7 +364,7 @@ jobs:
                           ArrayList<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                           if (r == null || r.isEmpty()) { dormir(); return; }
                           String dicho = r.get(0);
-                          mostrar("...");
+                          mostrar("piensa");
                           new Thread(() -> preguntar(dicho)).start();
                       }
                   });
@@ -365,31 +373,20 @@ jobs:
                           .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES"));
               }
 
-              private void decir(String t, String id) { voz.speak(t, TextToSpeech.QUEUE_FLUSH, null, id); }
-
-              private List<Voice> voces() {
-                  List<Voice> l = new ArrayList<>();
-                  if (voz.getVoices() != null)
-                      for (Voice v : voz.getVoices())
-                          if (v.getLocale().getLanguage().startsWith("es") && !v.isNetworkConnectionRequired()) l.add(v);
-                  l.sort((a, b) -> a.getName().compareTo(b.getName()));
-                  return l;
+              private void decir(String t, String id) {
+                  if (activo) mostrar("habla");
+                  voz.speak(t, TextToSpeech.QUEUE_FLUSH, null, id);
               }
 
-              private void cambiarVoz() {
-                  List<Voice> l = voces();
-                  if (l.isEmpty()) return;
-                  int n = (datos.getInt("n", -1) + 1) % l.size();
-                  voz.setVoice(l.get(n));
-                  datos.edit().putInt("n", n).putString("voz", l.get(n).getName()).apply();
-                  decir("Voz " + (n + 1) + " de " + l.size(), "fin");
-              }
-
-              private String limpio(String t) {
-                  return Normalizer.normalize(t.toLowerCase(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").trim();
+              private void saludar() {
+                  String[] frases = {"Si, dime", "Aqui estoy", "Que pasa?", "A tus ordenes", "Te escucho"};
+                      decir(frases[new Random().nextInt(frases.length)], "oir");
               }
 
               private MediaPlayer musica;
+              private final List<Long> cola = new ArrayList<>();
+              private final List<String> titulos = new ArrayList<>();
+              private int pista;
 
               private void pararMusica() {
                   if (musica != null) musica.release();
@@ -398,24 +395,35 @@ jobs:
 
               private void ponerMusica(String buscado) {
                   List<Long> ids = new ArrayList<>();
-                  List<String> titulos = new ArrayList<>();
+                  Map<Long, String> nombres = new HashMap<>();
                   String q = limpio(buscado);
                   try (Cursor c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                          new String[]{"_id", "title", "artist", "album", "_display_name"}, null, null, null)) {
+                          new String[]{"_id", "title", "artist", "album", "_display_name"},
+                          "duration >= 60000", null, null)) {
                       while (c != null && c.moveToNext()) {
                           String todo = c.getString(1) + " " + c.getString(2) + " " + c.getString(3) + " " + c.getString(4);
-                          if (limpio(todo).contains(q)) { ids.add(c.getLong(0)); titulos.add(c.getString(1)); }
+                          if (limpio(todo).contains(q)) { ids.add(c.getLong(0)); nombres.put(c.getLong(0), c.getString(1)); }
                       }
                   } catch (SecurityException e) { decir("Dame permiso de musica en la app", "fin"); return; }
-                  if (ids.isEmpty()) { decir("No encontre musica de " + buscado, "fin"); return; }
-                  int n = new Random().nextInt(ids.size());
+                  if (ids.isEmpty()) { decir("No encontre canciones de " + buscado, "fin"); return; }
+                  Collections.shuffle(ids);
+                  cola.clear();
+                  titulos.clear();
+                  for (Long id : ids) { cola.add(id); titulos.add(nombres.get(id)); }
+                  pista = 0;
+                  decir("Pongo " + titulos.get(0), "fin");
+                  tocar(3000);
+              }
+
+              private void tocar(int espera) {
                   pararMusica();
+                  if (cola.isEmpty()) return;
                   musica = MediaPlayer.create(this, ContentUris.withAppendedId(
-                          MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ids.get(n)));
-                  if (musica == null) { decir("No pude reproducirla", "fin"); return; }
-                  decir("Pongo " + titulos.get(n), "fin");
+                          MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cola.get(pista)));
+                  if (musica == null) return;
                   MediaPlayer elegida = musica;
-                  ui.postDelayed(() -> { if (musica == elegida) elegida.start(); }, 3000);
+                  elegida.setOnCompletionListener(x -> { pista = (pista + 1) % cola.size(); tocar(0); });
+                  ui.postDelayed(() -> { if (musica == elegida) elegida.start(); }, espera);
               }
 
               private void ejecutar(JSONObject o) {
@@ -423,7 +431,25 @@ jobs:
                   if (accion.equals("abrir")) abrir(limpio(objetivo));
                   else if (accion.equals("llamar")) llamar(limpio(objetivo));
                   else if (accion.equals("musica")) ponerMusica(objetivo);
-                  else if (accion.equals("pausar")) { pararMusica(); decir("Listo", "fin"); }
+                  else if (accion.equals("pausar")) {
+                      if (musica != null) musica.pause();
+                      decir("Listo", "fin");
+                  } else if (accion.equals("reanudar")) {
+                      if (musica != null) musica.start();
+                      decir("Sigo", "fin");
+                  } else if (accion.equals("siguiente") && !cola.isEmpty()) {
+                      pista = (pista + 1) % cola.size();
+                      decir("Siguiente: " + titulos.get(pista), "fin");
+                      tocar(3000);
+                  } else if (accion.equals("volumen")) {
+                      getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                              limpio(objetivo).startsWith("baj") ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_RAISE,
+                              AudioManager.FLAG_SHOW_UI);
+                      decir("Listo", "fin");
+                  } else if (accion.equals("personalidad")) {
+                      datos.edit().putString("modo", objetivo).apply();
+                      decir(o.optString("respuesta"), "oir");
+                  }
                   else if (accion.equals("alarma")) {
                       int h = o.optInt("hora", -1), m = o.optInt("minuto");
                       if (h < 0 || h > 23 || m < 0 || m > 59) { decir("A que hora?", "oir"); return; }
@@ -499,8 +525,12 @@ jobs:
                               .put("systemInstruction", new JSONObject().put("parts",
                                       new JSONArray().put(new JSONObject().put("text",
                                       "Eres Jarvis, un asistente en el celular. Responde SOLO un objeto JSON con: "
-                                  + "accion (hablar, abrir, llamar, musica, pausar o alarma), objetivo (nombre de la app o contacto; "
-                                  + "en musica una sola palabra clave de artista o titulo, vacio para cualquiera; en alarma el motivo), "
+                                  + "accion (hablar, abrir, llamar, musica, pausar, reanudar, siguiente, volumen, alarma o personalidad), objetivo (nombre de la app o contacto; "
+                                  + "en musica una sola palabra clave de artista o titulo, vacio para cualquiera; en alarma el motivo; en volumen subir o bajar; "
+                                  + "en personalidad serio, bromista, tsundere o anime), "
+                                  + "Tu personalidad actual es " + datos.getString("modo", "serio") + ", actua asi en respuesta. "
+                                  + "Puedes jugar trivia, adivinanzas y piedra papel o tijera con accion hablar. "
+                                  + "Si piden repetir algo, usa hablar y pon el texto en respuesta. "
                                   + "hora (0-23), minuto, respuesta (en espanol, breve, sin formato) y recordar (dato personal nuevo "
                                   + "y util que dijo el usuario o pidio guardar, o vacio; nunca claves ni contrasenas). "
                                   + "Memoria: " + datos.getString("memoria", "") + ". Ahora es "
