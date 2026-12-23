@@ -42,8 +42,8 @@ jobs:
                   applicationId 'com.mio.jarvis'
                   minSdk 30
                   targetSdk 35
-                  versionCode 3
-                  versionName '3.0'
+                  versionCode 4
+                  versionName '4.0'
               }
           }
           dependencies {
@@ -57,6 +57,8 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.READ_CONTACTS"/>
               <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
@@ -111,13 +113,38 @@ jobs:
                   caja.addView(clave);
                   boton("1. Dar permisos", () -> requestPermissions(new String[]{
                           "android.permission.RECORD_AUDIO", "android.permission.READ_CONTACTS",
-                          "android.permission.POST_NOTIFICATIONS"}, 1));
+                          "android.permission.POST_NOTIFICATIONS", "android.permission.READ_MEDIA_AUDIO",
+                          "android.permission.READ_EXTERNAL_STORAGE"}, 1));
                   boton("2. Permitir la burbuja", () -> startActivity(new Intent(
                           Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
                   boton("3. Activar Jarvis", () -> enviar("iniciar"));
                   boton("Cambiar voz", () -> enviar("voz"));
+                  boton("Cambiar tamano de burbuja", () -> {
+                      SharedPreferences d = getSharedPreferences("jarvis", MODE_PRIVATE);
+                      int t = d.getInt("tam", 160);
+                      t = t >= 300 ? 120 : t + 45;
+                      d.edit().putInt("tam", t).apply();
+                      Toast.makeText(this, "Tamano: " + t, Toast.LENGTH_SHORT).show();
+                  });
+                  boton("Elegir imagen de burbuja", () -> startActivityForResult(
+                          new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"), 7));
+                  boton("Quitar imagen", () -> new java.io.File(getFilesDir(), "burbuja").delete());
+                  boton("Borrar memoria", () -> getSharedPreferences("jarvis", MODE_PRIVATE)
+                          .edit().remove("memoria").apply());
                   boton("Apagar Jarvis", () -> stopService(new Intent(this, Jarvis.class)));
                   setContentView(caja);
+              }
+
+              @Override
+              protected void onActivityResult(int pedido, int resultado, Intent data) {
+                  if (pedido != 7 || resultado != RESULT_OK || data == null) return;
+                  try (java.io.InputStream in = getContentResolver().openInputStream(data.getData());
+                       java.io.OutputStream out = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "burbuja"))) {
+                      android.os.FileUtils.copy(in, out);
+                      Toast.makeText(this, "Imagen guardada", Toast.LENGTH_SHORT).show();
+                  } catch (Exception e) {
+                      Toast.makeText(this, "No pude usar esa imagen", Toast.LENGTH_SHORT).show();
+                  }
               }
 
               private void boton(String nombre, Runnable accion) {
@@ -148,7 +175,9 @@ jobs:
           import android.content.pm.*;
           import android.database.Cursor;
           import android.graphics.*;
-          import android.graphics.drawable.GradientDrawable;
+          import android.graphics.drawable.*;
+          import android.media.*;
+          import android.provider.MediaStore;
           import android.net.Uri;
           import android.os.*;
           import android.provider.AlarmClock;
@@ -230,6 +259,7 @@ jobs:
               private void dormir() {
                   if (!vivo) return;
                   activo = false;
+                  if (musica != null) musica.setVolume(1f, 1f);
                   quitarBurbuja();
                   if (oido != null) { oido.destroy(); oido = null; }
                   if (modelo == null || guardia != null) return;
@@ -251,6 +281,7 @@ jobs:
               @Override public void onResult(String r) {
                   if (!activo && r.contains("jarvis")) {
                       activo = true;
+                      if (musica != null) musica.setVolume(0.1f, 0.1f);
                       apagarGuardia();
                       mostrar("J");
                       decir("Si, dime", "oir");
@@ -262,6 +293,8 @@ jobs:
               @Override public void onTimeout() { }
 
               private void mostrar(String t) {
+                  boolean conImagen = false;
+                  int tam = datos.getInt("tam", 160);
                   if (burbuja == null) {
                       burbuja = new TextView(this);
                       burbuja.setTextColor(Color.WHITE);
@@ -271,15 +304,33 @@ jobs:
                       fondo.setShape(GradientDrawable.OVAL);
                       fondo.setColor(Color.rgb(0, 110, 200));
                       burbuja.setBackground(fondo);
+                      File foto = new File(getFilesDir(), "burbuja");
+                      if (foto.exists()) {
+                          BitmapFactory.Options o = new BitmapFactory.Options();
+                          o.inJustDecodeBounds = true;
+                          BitmapFactory.decodeFile(foto.getPath(), o);
+                          o.inSampleSize = Math.max(1, Math.min(o.outWidth, o.outHeight) / tam);
+                          o.inJustDecodeBounds = false;
+                          Bitmap bm = BitmapFactory.decodeFile(foto.getPath(), o);
+                          if (bm != null) {
+                              burbuja.setBackground(new BitmapDrawable(getResources(),
+                                      ThumbnailUtils.extractThumbnail(bm, tam, tam)));
+                              burbuja.setOutlineProvider(new ViewOutlineProvider() {
+                                  public void getOutline(View v, Outline out) { out.setOval(0, 0, v.getWidth(), v.getHeight()); }
+                              });
+                              burbuja.setClipToOutline(true);
+                          }
+                      }
                       burbuja.setOnClickListener(v -> escuchar());
                       burbuja.setOnLongClickListener(v -> { voz.stop(); dormir(); return true; });
-                      WindowManager.LayoutParams p = new WindowManager.LayoutParams(160, 160,
+                      WindowManager.LayoutParams p = new WindowManager.LayoutParams(tam, tam,
                               WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                               WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
                       p.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
                       getSystemService(WindowManager.class).addView(burbuja, p);
                   }
-                  burbuja.setText(t);
+                  conImagen = burbuja.getClipToOutline();
+                  burbuja.setText(conImagen && t.equals("J") ? "" : t);
               }
 
               private void quitarBurbuja() {
@@ -306,7 +357,7 @@ jobs:
                           if (r == null || r.isEmpty()) { dormir(); return; }
                           String dicho = r.get(0);
                           mostrar("...");
-                          if (!orden(dicho)) new Thread(() -> preguntar(dicho)).start();
+                          new Thread(() -> preguntar(dicho)).start();
                       }
                   });
                   oido.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -338,32 +389,49 @@ jobs:
                   return Normalizer.normalize(t.toLowerCase(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").trim();
               }
 
-              private boolean orden(String dicho) {
-                  String t = limpio(dicho).replaceAll("^(hola |oye )?(jarvis,? )?((me )?(puedes|podrias) )?", "");
-                  Matcher m = Pattern.compile("^(?:abre|abreme|abrir|abrirme) (?:la app |la aplicacion )?(?:de )?(.+)$").matcher(t);
-                  if (m.find()) { abrir(m.group(1)); return true; }
-                  m = Pattern.compile("^(?:llama|llamar|llamame) (?:a )?(?:mi )?(.+)$").matcher(t);
-                  if (m.find()) { llamar(m.group(1)); return true; }
-                  if (t.contains("alarma") || t.startsWith("recuerdame")) return alarma(t);
-                  return false;
+              private MediaPlayer musica;
+
+              private void pararMusica() {
+                  if (musica != null) musica.release();
+                  musica = null;
               }
 
-              private boolean alarma(String t) {
-                  Matcher m = Pattern.compile("(?:a|para) las? (\\d{1,2}|una)(?::(\\d\\d)| y (media|cuarto|\\d{1,2}))?").matcher(t);
-                  if (!m.find()) { decir("Dime la hora, por ejemplo: pon una alarma a las 7", "oir"); return true; }
-                  int h = m.group(1).equals("una") ? 1 : Integer.parseInt(m.group(1));
-                  String min = m.group(2) != null ? m.group(2) : m.group(3);
-                  int mm = min == null ? 0 : min.equals("media") ? 30 : min.equals("cuarto") ? 15 : Integer.parseInt(min);
-                  if (h < 12 && t.matches(".*(de la tarde|de la noche|p\\. ?m).*")) h += 12;
-                  if (h == 12 && t.matches(".*(a\\. ?m|de la noche).*")) h = 0;
-                  if (h > 23 || mm > 59) { decir("Esa hora no es valida", "oir"); return true; }
-                  String motivo = t.startsWith("recuerdame")
-                          ? t.substring(10, Math.max(10, m.start())).trim() : "Jarvis";
-                  lanzar(new Intent(AlarmClock.ACTION_SET_ALARM)
-                          .putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, mm)
-                          .putExtra(AlarmClock.EXTRA_MESSAGE, motivo).putExtra(AlarmClock.EXTRA_SKIP_UI, true),
-                          String.format("Alarma a las %d:%02d", h, mm));
-                  return true;
+              private void ponerMusica(String buscado) {
+                  List<Long> ids = new ArrayList<>();
+                  List<String> titulos = new ArrayList<>();
+                  String q = limpio(buscado);
+                  try (Cursor c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                          new String[]{"_id", "title", "artist", "album", "_display_name"}, null, null, null)) {
+                      while (c != null && c.moveToNext()) {
+                          String todo = c.getString(1) + " " + c.getString(2) + " " + c.getString(3) + " " + c.getString(4);
+                          if (limpio(todo).contains(q)) { ids.add(c.getLong(0)); titulos.add(c.getString(1)); }
+                      }
+                  } catch (SecurityException e) { decir("Dame permiso de musica en la app", "fin"); return; }
+                  if (ids.isEmpty()) { decir("No encontre musica de " + buscado, "fin"); return; }
+                  int n = new Random().nextInt(ids.size());
+                  pararMusica();
+                  musica = MediaPlayer.create(this, ContentUris.withAppendedId(
+                          MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, ids.get(n)));
+                  if (musica == null) { decir("No pude reproducirla", "fin"); return; }
+                  decir("Pongo " + titulos.get(n), "fin");
+                  MediaPlayer elegida = musica;
+                  ui.postDelayed(() -> { if (musica == elegida) elegida.start(); }, 3000);
+              }
+
+              private void ejecutar(JSONObject o) {
+                  String accion = o.optString("accion"), objetivo = o.optString("objetivo");
+                  if (accion.equals("abrir")) abrir(limpio(objetivo));
+                  else if (accion.equals("llamar")) llamar(limpio(objetivo));
+                  else if (accion.equals("musica")) ponerMusica(objetivo);
+                  else if (accion.equals("pausar")) { pararMusica(); decir("Listo", "fin"); }
+                  else if (accion.equals("alarma")) {
+                      int h = o.optInt("hora", -1), m = o.optInt("minuto");
+                      if (h < 0 || h > 23 || m < 0 || m > 59) { decir("A que hora?", "oir"); return; }
+                      lanzar(new Intent(AlarmClock.ACTION_SET_ALARM)
+                              .putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m)
+                              .putExtra(AlarmClock.EXTRA_MESSAGE, objetivo).putExtra(AlarmClock.EXTRA_SKIP_UI, true),
+                              String.format("Alarma a las %d:%02d", h, m));
+                  } else decir(o.optString("respuesta"), "oir");
               }
 
               private void lanzar(Intent i, String mensaje) {
@@ -423,13 +491,20 @@ jobs:
               private void preguntar(String dicho) {
                   String respuesta;
                   try {
-                      historial.put(mensaje("user", dicho));
+                      while (historial.length() > 20) { historial.remove(0); historial.remove(0); }
+                  historial.put(mensaje("user", dicho));
                       JSONObject cuerpo = new JSONObject()
                               .put("contents", historial)
+                          .put("generationConfig", new JSONObject().put("responseMimeType", "application/json"))
                               .put("systemInstruction", new JSONObject().put("parts",
                                       new JSONArray().put(new JSONObject().put("text",
-                                      "Eres Jarvis, un asistente con voz masculina. Responde en espanol, breve y sin formato. Ahora es "
-                                      + new SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", new Locale("es")).format(new Date())))));
+                                      "Eres Jarvis, un asistente en el celular. Responde SOLO un objeto JSON con: "
+                                  + "accion (hablar, abrir, llamar, musica, pausar o alarma), objetivo (nombre de la app o contacto; "
+                                  + "en musica una sola palabra clave de artista o titulo, vacio para cualquiera; en alarma el motivo), "
+                                  + "hora (0-23), minuto, respuesta (en espanol, breve, sin formato) y recordar (dato personal nuevo "
+                                  + "y util que dijo el usuario o pidio guardar, o vacio; nunca claves ni contrasenas). "
+                                  + "Memoria: " + datos.getString("memoria", "") + ". Ahora es "
+                                  + new SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", new Locale("es")).format(new Date())))));
                       HttpURLConnection c = (HttpURLConnection) new URL(
                               "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                               .openConnection();
@@ -457,12 +532,25 @@ jobs:
                       respuesta = "No pude responder. Revisa tu clave e internet. " + e.getMessage();
                   }
                   String fin = respuesta;
-                  ui.post(() -> { if (activo) decir(fin, "oir"); });
+                  ui.post(() -> {
+                      if (!activo) return;
+                      try {
+                          JSONObject o = new JSONObject(fin);
+                          String dato = o.optString("recordar");
+                          if (!dato.isEmpty()) {
+                              String mem = datos.getString("memoria", "") + "; " + dato;
+                              if (mem.length() > 3000) mem = mem.substring(mem.length() - 3000);
+                              datos.edit().putString("memoria", mem).apply();
+                          }
+                          ejecutar(o);
+                      } catch (JSONException e) { decir(fin, "oir"); }
+                  });
               }
 
               @Override
               public void onDestroy() {
                   vivo = false;
+                  pararMusica();
                   apagarGuardia();
                   if (oido != null) oido.destroy();
                   quitarBurbuja();
@@ -471,7 +559,6 @@ jobs:
               }
           }
           EOF
-
       - name: Compilar
         run: gradle :app:assembleDebug
       - uses: actions/upload-artifact@v6
