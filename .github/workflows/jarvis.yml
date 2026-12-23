@@ -42,8 +42,8 @@ jobs:
                   applicationId 'com.mio.jarvis'
                   minSdk 30
                   targetSdk 35
-                  versionCode 7
-                  versionName '7.0'
+                  versionCode 8
+                  versionName '8.0'
               }
           }
           dependencies {
@@ -380,7 +380,29 @@ jobs:
 
               private void saludar() {
                   String[] frases = {"Si, dime", "Aqui estoy", "Que pasa?", "A tus ordenes", "Te escucho"};
-                      decir(frases[new Random().nextInt(frases.length)], "oir");
+                  decir(frases[new Random().nextInt(frases.length)], "oir");
+              }
+
+              private List<Voice> voces() {
+                  List<Voice> l = new ArrayList<>();
+                  if (voz.getVoices() != null)
+                      for (Voice v : voz.getVoices())
+                          if (v.getLocale().getLanguage().startsWith("es") && !v.isNetworkConnectionRequired()) l.add(v);
+                  l.sort((a, b) -> a.getName().compareTo(b.getName()));
+                  return l;
+              }
+
+              private void cambiarVoz() {
+                  List<Voice> l = voces();
+                  if (l.isEmpty()) return;
+                  int n = (datos.getInt("n", -1) + 1) % l.size();
+                  voz.setVoice(l.get(n));
+                  datos.edit().putInt("n", n).putString("voz", l.get(n).getName()).apply();
+                  decir("Voz " + (n + 1) + " de " + l.size(), "fin");
+              }
+
+              private String limpio(String t) {
+                  return Normalizer.normalize(t.toLowerCase(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").trim();
               }
 
               private MediaPlayer musica;
@@ -429,6 +451,7 @@ jobs:
               private void ejecutar(JSONObject o) {
                   String accion = o.optString("accion"), objetivo = o.optString("objetivo");
                   if (accion.equals("abrir")) abrir(limpio(objetivo));
+                  else if (accion.equals("cerrar")) cerrar(limpio(objetivo));
                   else if (accion.equals("llamar")) llamar(limpio(objetivo));
                   else if (accion.equals("musica")) ponerMusica(objetivo);
                   else if (accion.equals("pausar")) {
@@ -489,6 +512,22 @@ jobs:
                   else lanzar(i, "Abriendo " + nombre);
               }
 
+              private void cerrar(String buscado) {
+                  Intent inicio = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+                  if (buscado.isEmpty()) { lanzar(inicio, "Listo"); return; }
+                  PackageManager pm = getPackageManager();
+                  String paquete = null;
+                  int mejor = 0;
+                  for (ResolveInfo r : pm.queryIntentActivities(
+                          new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+                      int n = puntos(r.loadLabel(pm).toString(), buscado);
+                      if (n > mejor) { mejor = n; paquete = r.activityInfo.packageName; }
+                  }
+                  if (paquete == null) { decir("No encontre la app " + buscado, "fin"); return; }
+                  lanzar(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                          Uri.fromParts("package", paquete, null)), "Toca forzar detencion para cerrarla");
+              }
+
               private void llamar(String buscado) {
                   if (checkSelfPermission("android.permission.READ_CONTACTS") != 0) {
                       decir("Dame permiso de contactos en la app", "fin");
@@ -525,7 +564,7 @@ jobs:
                               .put("systemInstruction", new JSONObject().put("parts",
                                       new JSONArray().put(new JSONObject().put("text",
                                       "Eres Jarvis, un asistente en el celular. Responde SOLO un objeto JSON con: "
-                                  + "accion (hablar, abrir, llamar, musica, pausar, reanudar, siguiente, volumen, alarma o personalidad), objetivo (nombre de la app o contacto; "
+                                  + "accion (hablar, abrir, cerrar (objetivo: app a cerrar, vacio para salir al inicio), llamar, musica, pausar, reanudar, siguiente, volumen, alarma o personalidad), objetivo (nombre de la app o contacto; "
                                   + "en musica una sola palabra clave de artista o titulo, vacio para cualquiera; en alarma el motivo; en volumen subir o bajar; "
                                   + "en personalidad serio, bromista, tsundere o anime), "
                                   + "Tu personalidad actual es " + datos.getString("modo", "serio") + ", actua asi en respuesta. "
