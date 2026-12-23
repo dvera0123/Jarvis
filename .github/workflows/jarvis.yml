@@ -34,8 +34,8 @@ jobs:
                   applicationId 'com.mio.jarvis'
                   minSdk 26
                   targetSdk 35
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '2.0'
               }
           }
           EOF
@@ -43,8 +43,13 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.READ_CONTACTS"/>
               <queries>
                   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+                <intent>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+              </intent>
               </queries>
               <application android:label="Jarvis"
                   android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -64,6 +69,15 @@ jobs:
           import android.app.Activity;
           import android.content.Intent;
           import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ResolveInfo;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.provider.ContactsContract.CommonDataKinds.Phone;
+          import android.speech.tts.Voice;
+          import java.text.Normalizer;
+          import java.text.SimpleDateFormat;
+          import java.util.regex.*;
           import android.os.Bundle;
           import android.speech.RecognizerIntent;
           import android.speech.tts.TextToSpeech;
@@ -108,11 +122,21 @@ jobs:
 
                   caja.addView(clave);
                   caja.addView(hablar);
+                  Button cambiar = new Button(this);
+                  cambiar.setText("Cambiar voz");
+                  cambiar.setOnClickListener(v -> cambiarVoz());
+                  caja.addView(cambiar);
                   caja.addView(scroll);
                   setContentView(caja);
 
                   voz = new TextToSpeech(this, estado -> {
-                      if (estado == TextToSpeech.SUCCESS) voz.setLanguage(new Locale("es", "ES"));
+                      if (estado != TextToSpeech.SUCCESS) return;
+                      voz.setLanguage(new Locale("es", "ES"));
+                      voz.setPitch(0.85f);
+                      String guardada = datos.getString("voz", "");
+                      for (String nombre : new String[]{guardada, "es-us-x-esd-local", "es-es-x-eed-local"})
+                          for (Voice v : voces())
+                              if (v.getName().equals(nombre)) { voz.setVoice(v); return; }
                   });
               }
 
@@ -136,7 +160,97 @@ jobs:
                   if (pedido != 1 || resultado != RESULT_OK || data == null) return;
                   String dicho = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).get(0);
                   texto.setText("Tu: " + dicho + "\n\nPensando...");
-                  new Thread(() -> preguntar(dicho)).start();
+                  if (!orden(dicho)) new Thread(() -> preguntar(dicho)).start();
+              }
+
+              private List<Voice> voces() {
+                  List<Voice> lista = new ArrayList<>();
+                  if (voz.getVoices() != null)
+                      for (Voice v : voz.getVoices())
+                          if (v.getLocale().getLanguage().startsWith("es") && !v.isNetworkConnectionRequired())
+                              lista.add(v);
+                  Collections.sort(lista, (a, b) -> a.getName().compareTo(b.getName()));
+                  return lista;
+              }
+
+              private void cambiarVoz() {
+                  List<Voice> lista = voces();
+                  if (lista.isEmpty()) { decir("No encontre voces en espanol instaladas."); return; }
+                  int n = (datos.getInt("n", -1) + 1) % lista.size();
+                  voz.setVoice(lista.get(n));
+                  datos.edit().putInt("n", n).putString("voz", lista.get(n).getName()).apply();
+                  decir("Voz " + (n + 1) + " de " + lista.size() + ". Hola, soy Jarvis.");
+              }
+
+              private void decir(String t) {
+                  texto.setText(t);
+                  voz.speak(t, TextToSpeech.QUEUE_FLUSH, null, "r");
+              }
+
+              private String limpio(String t) {
+                  return Normalizer.normalize(t.toLowerCase(), Normalizer.Form.NFD)
+                          .replaceAll("\\p{M}", "").trim();
+              }
+
+              private int puntos(String nombre, String buscado) {
+                  String n = limpio(nombre);
+                  if (n.equals(buscado)) return 3;
+                  if (n.startsWith(buscado)) return 2;
+                  return n.contains(buscado) ? 1 : 0;
+              }
+
+              private boolean orden(String dicho) {
+                  String t = limpio(dicho).replaceAll("^(oye )?(jarvis,? )?", "");
+                  Matcher m = Pattern.compile("^(?:abre|abreme|abrir) (?:la app |la aplicacion )?(.+)$").matcher(t);
+                  if (m.find()) { abrir(m.group(1)); return true; }
+                  m = Pattern.compile("^(?:llama|llamar|llamame) (?:a )?(?:mi )?(.+)$").matcher(t);
+                  if (m.find()) { llamar(m.group(1)); return true; }
+                  return false;
+              }
+
+              private void abrir(String buscado) {
+                  PackageManager pm = getPackageManager();
+                  Intent lanzables = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  String paquete = null, nombre = null;
+                  int mejor = 0;
+                  for (ResolveInfo r : pm.queryIntentActivities(lanzables, 0)) {
+                      String etiqueta = r.loadLabel(pm).toString();
+                      int p = puntos(etiqueta, buscado);
+                      if (p > mejor) { mejor = p; nombre = etiqueta; paquete = r.activityInfo.packageName; }
+                  }
+                  Intent i = paquete == null ? null : pm.getLaunchIntentForPackage(paquete);
+                  if (i == null) { decir("No encontre la app " + buscado); return; }
+                  decir("Abriendo " + nombre);
+                  startActivity(i);
+              }
+
+              private String pendiente;
+
+              private void llamar(String buscado) {
+                  if (checkSelfPermission("android.permission.READ_CONTACTS") != PackageManager.PERMISSION_GRANTED) {
+                      pendiente = buscado;
+                      requestPermissions(new String[]{"android.permission.READ_CONTACTS"}, 2);
+                      return;
+                  }
+                  String numero = null, nombre = null;
+                  int mejor = 0;
+                  try (Cursor c = getContentResolver().query(Phone.CONTENT_URI,
+                          new String[]{Phone.DISPLAY_NAME, Phone.NUMBER}, null, null, null)) {
+                      while (c != null && c.moveToNext()) {
+                          if (c.getString(0) == null) continue;
+                          int p = puntos(c.getString(0), buscado);
+                          if (p > mejor) { mejor = p; nombre = c.getString(0); numero = c.getString(1); }
+                      }
+                  }
+                  if (numero == null) { decir("No encontre a " + buscado + " en tus contactos."); return; }
+                  decir("Toca el boton verde para llamar a " + nombre);
+                  startActivity(new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", numero, null)));
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int pedido, String[] permisos, int[] r) {
+                  if (pedido == 2 && r.length > 0 && r[0] == PackageManager.PERMISSION_GRANTED) llamar(pendiente);
+                  else decir("Sin permiso de contactos no puedo llamar.");
               }
 
               private JSONObject mensaje(String rol, String t) throws JSONException {
@@ -152,7 +266,8 @@ jobs:
                               .put("contents", historial)
                               .put("systemInstruction", new JSONObject().put("parts",
                                       new JSONArray().put(new JSONObject().put("text",
-                                      "Eres Jarvis, un asistente. Responde en espanol, breve y sin formato."))));
+                                      "Eres Jarvis, un asistente con voz masculina. Responde en espanol, breve y sin formato. Ahora es "
+                                      + new SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm", new Locale("es")).format(new Date())))));
                       HttpURLConnection c = (HttpURLConnection) new URL(
                               "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                               .openConnection();
